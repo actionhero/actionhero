@@ -125,20 +125,60 @@ export class WebServer extends Server {
       });
     });
 
+    // These listeners are async, but EventEmitter discards the returned Promise.
+    // Any rejection must be caught here; otherwise a single malformed request
+    // becomes an unhandledRejection and takes down the whole process.
     this.on("connection", async (connection: Connection) => {
-      const requestMode = await this.determineRequestParams(connection);
-      if (requestMode === "api") {
-        this.processAction(connection);
-      } else if (requestMode === "file") {
-        this.processFile(connection);
-      } else if (requestMode === "options") {
-        this.respondToOptions(connection);
-      } else if (requestMode === "trace") {
-        this.respondToTrace(connection);
+      try {
+        const requestMode = await this.determineRequestParams(connection);
+        if (requestMode === "api") {
+          await this.processAction(connection);
+        } else if (requestMode === "file") {
+          await this.processFile(connection);
+        } else if (requestMode === "options") {
+          await this.respondToOptions(connection);
+        } else if (requestMode === "trace") {
+          await this.respondToTrace(connection);
+        }
+      } catch (error) {
+        this.handleUnexpectedError(connection, error);
       }
     });
 
-    this.on("actionComplete", this.completeResponse);
+    this.on("actionComplete", async (data: ActionProcessor<any>) => {
+      try {
+        await this.completeResponse(data);
+      } catch (error) {
+        this.handleUnexpectedError(data.connection, error);
+      }
+    });
+  }
+
+  /**
+   * Last-resort handler for errors thrown while processing a request.
+   * Logs the error, sends a generic 500 if nothing has been sent yet, and cleans up the connection.
+   */
+  handleUnexpectedError(connection: Connection, error: Error) {
+    this.log(`unexpected error processing web request: ${error}`, "error", {
+      stack: error?.stack,
+      connectionId: connection?.id,
+    });
+
+    try {
+      const res = connection?.rawConnection?.res;
+      if (res && !res.writableEnded) {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+        }
+        res.end(JSON.stringify({ error: "internal server error" }));
+      }
+    } catch (e) {
+      // the socket may already be gone; nothing else to do
+    }
+
+    if (connection && !connection.destroyed) {
+      connection.destroy().catch(() => {});
+    }
   }
 
   async stop() {
@@ -546,7 +586,12 @@ export class WebServer extends Server {
 
     if (this.extractHeader(data.connection, "Content-Type").match(/json/)) {
       stringResponse = JSON.stringify(data.response, null, this.config.padding);
-      if (data.params.callback) {
+      // `callback` can arrive as an array or object (e.g. `?callback[]=x` via qs, or a JSON body),
+      // so only treat it as a JSONp callback when it is a non-empty string.
+      if (
+        typeof data.connection.params.callback === "string" &&
+        data.connection.params.callback.length > 0
+      ) {
         data.connection.rawConnection.responseHeaders.push([
           "Content-Type",
           "application/javascript",
@@ -907,6 +952,7 @@ export class WebServer extends Server {
   }
 
   callbackHtmlEscape(s: string) {
+    if (typeof s !== "string") return "";
     return s
       .replace(/&/g, "&amp;")
       .replace(/"/g, "&quot;")

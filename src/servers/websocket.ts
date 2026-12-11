@@ -59,7 +59,11 @@ export class WebSocketServer extends Server {
 
     this.on("connection", (connection: Connection) => {
       connection.rawConnection.on("data", (data: Record<string, any>) => {
-        this.handleData(connection, data);
+        // handleData is async and its Promise would otherwise be dropped;
+        // an uncaught rejection here would crash the whole process.
+        this.handleData(connection, data).catch((error) => {
+          this.handleUnexpectedError(connection, error);
+        });
       });
     });
 
@@ -252,7 +256,37 @@ export class WebSocketServer extends Server {
     }
   }
 
+  /**
+   * Last-resort handler for errors thrown while processing a message.
+   * Logs the error and tells the client, without affecting other connections.
+   */
+  handleUnexpectedError(connection: Connection, error: Error) {
+    this.log(
+      `unexpected error processing websocket message: ${error}`,
+      "error",
+      { stack: error?.stack, connectionId: connection?.id },
+    );
+
+    try {
+      const message = {
+        status: "Error: internal server error",
+        error: "internal server error",
+        context: "response",
+      };
+      this.sendMessage(connection, message, connection.messageId).catch(
+        () => {},
+      );
+    } catch (e) {
+      // the socket may already be gone; nothing else to do
+    }
+  }
+
   async handleData(connection: Connection, data: Record<string, any>) {
+    // Clients can send any JSON value (e.g. `null`, a number, an array); only plain objects are valid messages
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
+      data = {};
+    }
+
     const verb = data.event;
     delete data.event;
 

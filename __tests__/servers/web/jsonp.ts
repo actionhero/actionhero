@@ -1,5 +1,5 @@
 import axios, { AxiosError } from "axios";
-import { Process, config } from "./../../../src/index";
+import { Process, config, api } from "./../../../src/index";
 
 const actionhero = new Process();
 let url: string;
@@ -52,6 +52,32 @@ describe("Server: Web", () => {
       );
       expect(response.data).not.toMatch(/alert\(/);
       expect(response.data.indexOf("alert&#39;hi&#39;;foo(")).toEqual(0);
+    });
+
+    test.each([
+      ["array", "callback[]=myCallback"],
+      ["object", "callback[a]=myCallback"],
+    ])(
+      "a non-string (%s) callback is ignored and does not crash the server",
+      async (_type, query) => {
+        const response = await axios.get(url + "/api/randomNumber?" + query);
+        expect(response.status).toEqual(200);
+        expect(response.headers["content-type"]).toMatch(/json/);
+        expect(typeof response.data).toEqual("object");
+        expect(response.data.randomNumber).toBeGreaterThanOrEqual(0);
+
+        // the server is still up
+        const followUp = await axios.get(
+          url + "/api/randomNumber?callback=myCallback",
+        );
+        expect(followUp.data).toContain("myCallback({");
+      },
+    );
+
+    test("callbackHtmlEscape tolerates non-string input", () => {
+      const webServer = api.servers.servers.web as any;
+      expect(webServer.callbackHtmlEscape(["x"])).toEqual("");
+      expect(webServer.callbackHtmlEscape({ a: 1 })).toEqual("");
     });
   });
 });
