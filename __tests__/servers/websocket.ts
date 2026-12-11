@@ -305,6 +305,29 @@ describe("Server: Web Socket", () => {
         expect(data.error).toEqual("that file is not found");
         expect(data.content).toBeNull();
       });
+
+      test("non-string file params are rejected without crashing the server", async () => {
+        for (const file of [{ a: 1 }, [1], 123]) {
+          const data = await awaitFile(clientA, file as any);
+          expect(data.error).toEqual("that file is not found");
+          expect(data.content).toBeNull();
+        }
+
+        const response = await awaitAction(clientA, "randomNumber");
+        expect(response.randomNumber).toBeGreaterThanOrEqual(0);
+      });
+    });
+
+    describe("malformed messages", () => {
+      test("non-object messages do not crash the server", async () => {
+        for (const message of [null, 123, "hello", [1, 2]]) {
+          clientA.client.write(message);
+        }
+        await utils.sleep(100);
+
+        const response = await awaitAction(clientA, "randomNumber");
+        expect(response.randomNumber).toBeGreaterThanOrEqual(0);
+      });
     });
 
     describe("chat", () => {

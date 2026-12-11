@@ -43,7 +43,11 @@ export class StaticFileInitializer extends Initializer {
     fileStream?: fs.ReadStream;
     lastModified?: Date;
   }> => {
-    if (!connection.params.file || !api.staticFile.searchPath(counter)) {
+    if (
+      typeof connection.params.file !== "string" ||
+      !connection.params.file ||
+      !api.staticFile.searchPath(counter)
+    ) {
       return api.staticFile.sendFileNotFound(
         connection,
         await config.errors.fileNotProvided(connection),
